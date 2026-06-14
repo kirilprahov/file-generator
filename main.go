@@ -13,11 +13,6 @@ import (
 
 const path string = "output"
 
-type Workers struct {
-	WorkerId    int
-	FileContent string
-}
-
 func main() {
 	createFolder(path)
 	files := createAndAppendFiles(10, path)
@@ -29,8 +24,8 @@ func main() {
 	}
 }
 
-func workers(files <-chan string, workerId int) <-chan Workers {
-	out := make(chan Workers)
+func workers(files <-chan string, workerId int) <-chan string {
+	out := make(chan string)
 	go func() {
 		for file := range files {
 			f, err := os.Open(file)
@@ -43,7 +38,8 @@ func workers(files <-chan string, workerId int) <-chan Workers {
 			if err != nil {
 				log.Fatal(err)
 			}
-			out <- Workers{WorkerId: workerId, FileContent: text[0]}
+			s := "WorkerId " + strconv.Itoa(workerId) + " fileContent " + text[0]
+			out <- s
 
 		}
 		close(out)
@@ -65,8 +61,11 @@ func createFolder(path string) {
 func createAndAppendFiles(amount int, path string) chan string {
 	out := make(chan string)
 
-	go func() {
-		for i := 0; i < amount; i++ {
+	var wg sync.WaitGroup
+	wg.Add(amount)
+
+	for i := 0; i < amount; i++ {
+		go func() {
 			path := filepath.Join(path, "output"+strconv.Itoa(i)+".csv")
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 			if err != nil {
@@ -79,24 +78,28 @@ func createAndAppendFiles(amount int, path string) chan string {
 				log.Fatal(err)
 			}
 			out <- path
-		}
+			wg.Done()
+		}()
+
+	}
+	go func() {
+		wg.Wait()
 		close(out)
 	}()
 
 	return out
 }
 
-func fanIn(workers ...<-chan Workers) <-chan string {
+func fanIn(workers ...<-chan string) <-chan string {
 	out := make(chan string)
 
 	var wg sync.WaitGroup
 	wg.Add(len(workers))
 
 	for _, c := range workers {
-		go func(w <-chan Workers) {
-			for w := range w {
-				s := "WorkerId " + strconv.Itoa(w.WorkerId) + " fileContent " + w.FileContent
-				out <- s
+		go func(s <-chan string) {
+			for str := range s {
+				out <- str
 			}
 			wg.Done()
 		}(c)
